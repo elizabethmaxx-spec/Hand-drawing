@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Mobile Air Paint with Hands</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: sans-serif; }
+        #container { position: relative; width: 100vw; height: 100vh; }
+        /* Зеркально отражаем видео и холст для удобства фронталки */
+        video, #output_canvas, #paintCanvas {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+        #output_canvas { z-index: 5; } /* Слой для скелета руки */
+        #paintCanvas { z-index: 10; }   /* Слой для рисунка */
+        .ui {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            padding: 15px 25px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid #fff;
+            color: #fff;
+            border-radius: 30px;
+            backdrop-filter: blur(5px);
+            font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+    <canvas id="paintCanvas"></canvas>
+    
+    <div class="ui">
+        <button onclick="clearCanvas()">Очистить рисунок</button>
+    </div>
+</div>
+
+<script>
+// Глобальные переменные для MediaPipe утилит (теперь они доступны)
+const drawingUtils = window;
+
+const videoElement = document.getElementById('input_video');
+const canvasElement = document.getElementById('output_canvas');
+const canvasCtx = canvasElement.getContext('2d');
+const paintCanvas = document.getElementById('paintCanvas');
+const paintCtx = paintCanvas.getContext('2d');
+
+let lastX = 0, lastY = 0;
+
+// Подстраиваем размер холста под экран
+function resize() {
+    paintCanvas.width = canvasElement.width = window.innerWidth;
+    paintCanvas.height = canvasElement.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function onResults(results) {
+    canvasCtx.save();
+    // Очищаем слой скелета
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    
+    // Сначала рисуем само видео
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+    if (results.multiHandLandmarks) {
+        for (const landmarks of results.multiHandLandmarks) {
+            
+            // --- ВОТ ЗДЕСЬ МЫ РИСУЕМ ПОДСВЕТКУ РУКИ ---
+            // Рисуем соединения между точками
+            drawingUtils.drawConnectors(canvasCtx, landmarks, drawingUtils.HAND_CONNECTIONS,
+                {color: '#00FFFF', lineWidth: 3}); // Неоновый голубой для линий
+            // Рисуем сами ключевые точки
+            drawingUtils.drawLandmarks(canvasCtx, landmarks,
+                {color: '#FF0000', lineWidth: 1, radius: 3}); // Красный для точек
+            // ------------------------------------------
+
+            // Логика рисования (как и прежде)
+            let upFingers = 0;
+            // Указательный (8), Средний (12), Безымянный (16), Мизинец (20)
+            [8, 12, 16, 20].forEach(idx => {
+                if (landmarks[idx].y < landmarks[idx - 2].y) upFingers++;
+            });
+
+            // Координаты кончика указательного пальца
+            const x = landmarks[8].x * canvasElement.width;
+            const y = landmarks[8].y * canvasElement.height;
+
+            if (upFingers === 1) {
+                if (lastX !== 0 && lastY !== 0) {
+                    paintCtx.beginPath();
+                    paintCtx.strokeStyle = '#00FFCC'; // Цвет линии рисунка
+                    paintCtx.lineWidth = 10;          // Толщина линии рисунка
+                    paintCtx.lineCap = 'round';
+                    paintCtx.moveTo(lastX, lastY);
+                    paintCtx.lineTo(x, y);
+                    paintCtx.stroke();
+                }
+                lastX = x;
+                lastY = y;
+            } else {
+                lastX = 0;
+                lastY = 0;
+            }
+        }
+    }
+    canvasCtx.restore();
+}
+
+function clearCanvas() {
+    paintCtx.clearRect(0, 0, paintCanvas.width, paintCanvas.height);
+}
+
+const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 0, // Оставляем 0 для скорости на телефоне
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+hands.onResults(onResults);
+
+const camera = new Camera(videoElement, {
+    onFrame: async () => {
+        await hands.send({image: videoElement});
+    },
+    facingMode: 'user', // Используем фронтальную камеру
+    width: 1280,
+    height: 720
+});
+camera.start();
+</script>
+</body>
+</html>
